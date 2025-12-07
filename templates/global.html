@@ -1,0 +1,850 @@
+
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>IntegrityOS — MVP Трубопроводы Казахстана (реальные узлы)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --accent:#0071e3;
+  --bg:#f5f5f7;
+  --card:#ffffffcc;
+  --glass:rgba(255,255,255,0.8);
+  --text:#000;
+}
+html,body{height:100%;margin:0;font-family:Inter,sans-serif;background:var(--bg);color:var(--text);}
+#map{position:fixed; inset:0; z-index:1;}
+#topbar{
+  position:fixed; top:20px; left:50%; transform:translateX(-50%);
+  z-index:1000; display:flex; justify-content:center; align-items:center; gap:10px;
+}
+#searchBtn, #themeBtn{
+  width:60px; height:60px; border-radius:50%; border:none;
+  background:var(--accent); color:#fff; font-size:28px; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+  box-shadow:0 8px 20px rgba(0,0,0,0.25); transition:transform .2s, box-shadow .2s;
+}
+#searchBtn:hover, #themeBtn:hover{transform:scale(1.05); box-shadow:0 12px 30px rgba(0,0,0,0.35);}
+#drawer{
+  position:fixed; top:100px; left:50%; transform:translateX(-50%);
+  width:90%; max-width:1200px; height:0; overflow:hidden;
+  transition:height .35s cubic-bezier(.2,.9,.25,1); z-index:999;
+}
+#drawer.open{height:540px;}
+.panel{
+  display:flex; gap:12px; height:100%; background:var(--card);
+  border-radius:20px; padding:20px; box-shadow:0 20px 40px rgba(0,0,0,0.2);
+}
+.list{width:350px; max-height:100%; overflow:auto;}
+.pipe-item{
+  padding:12px 16px; margin-bottom:10px; border-radius:12px;
+  background:rgba(0,0,0,0.03); cursor:pointer; font-weight:600;
+  transition:background .2s;
+}
+.pipe-item:hover{background:rgba(0,0,0,0.06);}
+.info{flex:1; padding:12px; font-size:14px; overflow:auto;}
+.filters{margin-bottom:10px; display:flex; gap:10px; flex-wrap:wrap;}
+.filters label{font-weight:600;}
+button#downloadBtn{
+  margin-top:10px; padding:8px 16px; border:none; border-radius:8px;
+  background:var(--accent); color:#fff; cursor:pointer; font-weight:600;
+  transition:background .2s;
+}
+button#downloadBtn:hover{background:#005bb5;}
+.modal-back{
+  position:fixed; inset:0; background:rgba(0,0,0,0.6); display:none;
+  align-items:center; justify-content:center; z-index:1001;
+}
+.modal-back.show{display:flex;}
+.modal{
+  width:min(900px,95%); background:var(--card); border-radius:16px; padding:24px;
+  color:var(--text); box-shadow:0 20px 60px rgba(0,0,0,0.2);
+  max-height:90%; overflow:auto;
+}
+.modal .head{display:flex; align-items:center; gap:12px;}
+.modal h2{margin:0; font-size:24px; color:var(--accent);}
+.close{margin-left:auto; cursor:pointer; font-size:20px; padding:6px; border-radius:6px;}
+.cols{display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:20px; font-size:14px;}
+.places{background:rgba(0,0,0,0.03); padding:10px; border-radius:12px;}
+.field-text{white-space:pre-wrap; line-height:1.35;}
+.chart-container{margin-top:20px;}
+footer{
+  position:fixed; right:20px; bottom:20px; font-size:13px;
+  color:rgba(0,0,0,0.5);
+}
+.dark{
+  --bg:#111;
+  --card:rgba(30,30,30,0.9);
+  --accent:#0cf;
+  --text:#fff;
+}
+.dark footer{color:rgba(255,255,255,0.5);}
+@media(max-width:760px){
+  .cols{grid-template-columns:1fr;}
+  #drawer{height:auto;}
+  .panel{flex-direction:column;}
+}
+
+/* small visual improvements for map markers/popups */
+.leaflet-popup-content-wrapper { font-family: Inter, sans-serif; font-size:13px; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="topbar">
+  <button id="searchBtn">🔎</button>
+  <button id="themeBtn">🌓</button>
+</div>
+
+<div id="drawer">
+  <div class="panel">
+    <div class="list" id="pipeList"></div>
+    <div class="info">
+      <h3>Фильтры и Информация</h3>
+      <div class="filters">
+        <label>Метод:
+          <select id="methodFilter">
+            <option value="all">Все</option>
+            <option>VIK</option><option>PVK</option><option>MPK</option>
+            <option>UZK</option><option>RGK</option><option>TVK</option>
+            <option>VIBRO</option><option>MFL</option><option>TFI</option>
+            <option>GEO</option><option>UTWM</option>
+          </select>
+        </label>
+        <label>Критичность:
+          <select id="critFilter">
+            <option value="all">Все</option>
+            <option>normal</option><option>medium</option><option>high</option>
+          </select>
+        </label>
+        <label>Год:
+          <select id="yearFilter">
+            <option value="all">Все</option>
+            <!-- динамически заполнится -->
+          </select>
+        </label>
+      </div>
+      <button id="downloadBtn">📄 Скачать отчёт (PDF)</button>
+      <p>Выберите трубу — карта плавно подведёт к трассе и откроет модальное окно с деталями и диаграммами.</p>
+    </div>
+  </div>
+</div>
+
+<!-- Основная модалка -->
+<div class="modal-back" id="modalBack">
+  <div class="modal">
+    <div class="head">
+      <h2 id="modalTitle"></h2>
+      <div class="close" id="modalClose">✕</div>
+    </div>
+    <div class="cols">
+      <div>
+        <div class="places" id="modalPlaces"></div>
+        <div style="margin-top:10px"><strong>Координаты / узлы:</strong><br/><span id="modalCoords"></span></div>
+        <div class="chart-container">
+          <canvas id="methodChart"></canvas>
+        </div>
+        <div class="chart-container">
+          <canvas id="critChart"></canvas>
+        </div>
+      </div>
+      <div>
+        <div><strong>Детали:</strong></div>
+        <div class="field-text" id="modalText"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Модалка критичности -->
+<div class="modal-back" id="critModalBack">
+  <div class="modal">
+    <div class="head">
+      <h2 id="critModalTitle"></h2>
+      <div class="close" id="critModalClose">✕</div>
+    </div>
+    <div class="field-text" id="critModalText"></div>
+  </div>
+</div>
+
+<footer>IntegrityOS MVP — публичные источники карт и данных</footer>
+
+<!-- Leaflet + Chart.js + jsPDF -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+<script>
+// ===== Источники узлов (использованы публичные координаты) =====
+// Координаты узлов взяты из общедоступных источников (GEM, bsgp.kz, Wikipedia и др.)
+// Tengiz field (45.4741, 53.0719)
+// Atyrau ~ (47.105, 51.9246)
+// Kenkiyak ~ (48.603, 57.114)
+// Kumkol ~ (46.4897, 65.6016)
+// Atasu ~ (48.6789, 71.6308)
+// Alashankou ~ (45.3508, 82.4242)
+// Karachaganak ~ (50.8372, 52.9707)
+// Novorossiysk ~ (44.7319, 37.7618)
+// Beyneu (Бейнеу) ~ (45.3167, 55.2000)
+// Bozoy (Бозой) village ~ (46.21806, 58.82056)
+// Shymkent ~ (42.3417, 69.5901)
+
+// ===== Данные (реалистичная аппроксимация трубопроводов в Казахстане) =====
+const pipelines = [
+  {
+    id: 'cpc',
+    name: 'CPC — Tengiz → Novorossiysk',
+    color: '#ff7a59',
+    path: [
+      [47.0, 53.2], [47.05, 53.0], [47.1, 52.8], [47.15, 52.6], 
+      [47.2, 52.4], [47.3, 52.2], [47.4, 52.0], [47.5, 51.8], 
+      [47.6, 51.6], [47.7, 51.4], [47.8, 51.2], [47.9, 51.0], 
+      [48.0, 50.8], [48.1, 50.6], [48.2, 50.4]
+    ],
+    places: ['Tengiz','Atyrau','Kulsary','Karabatan','Isatai','Граница РФ'],
+    coordsText: 'Tengiz → Atyrau → Kulsary → Karabatan → Isatai → граница',
+    text: `CPC — главный экспортный нефтепровод Казахстана, аппроксимация трассы.`
+  },
+
+  {
+    id: 'kz-cn',
+    name: 'Kazakhstan–China (Kenkiyak → Kumkol → Atasu → Alashankou)',
+    color: '#6be3ff',
+    path: [
+      [48.65, 71.63], [48.2, 70.0], [47.8, 68.5], [47.5, 67.0], 
+      [47.0, 65.5], [46.6, 64.0], [46.2, 62.5], [45.9, 61.0], 
+      [45.5, 59.5], [45.2, 58.0], [45.0, 56.5], [45.0061, 82.6511]
+    ],
+    places: ['Kenkiyak','Kumkol','Atasu','Alashankou'],
+    coordsText: 'Kenkiyak → Kumkol → Atasu → Alashankou',
+    text: `Kazakhstan–China pipeline — аппроксимация маршрута через Казахстан.`
+  },
+
+  {
+    id: 'karachaganak',
+    name: 'Karachaganak → Atyrau',
+    color: '#9aff9a',
+    path: [
+      [51.24, 52.87], [51.2, 52.8], [51.1, 52.7], [51.0, 52.6], 
+      [50.9, 52.5], [50.8, 52.4], [50.7, 52.3], [50.6, 52.2], 
+      [50.5, 52.1], [50.4, 52.0], [50.3, 51.9], [50.2, 51.8], 
+      [50.1, 51.7], [50.0, 51.6], [49.8683, 51.6070], [47.1126, 51.9200]
+    ],
+    places: ['Karachaganak','Aksay','Inder','Atyrau'],
+    coordsText: 'Karachaganak → Aksay → Inder → Atyrau',
+    text: `Аппроксимация маршрута нефтепровода Karachaganak → Atyrau.`
+  },
+
+  {
+    id: 'bbs',
+    name: 'Beineu → Bozoy → Shymkent',
+    color: '#8e44ad',
+    path: [
+      [45.3167, 55.2000], [45.5, 55.5], [46.0, 56.0], [46.5, 57.0], 
+      [46.21806, 58.82056], [45.5, 60.0], [45.0, 61.5], [44.5, 63.0], 
+      [44.0, 64.0], [43.5, 65.0], [42.9, 66.5], [42.5, 68.0], 
+      [42.3417, 69.5901]
+    ],
+    places: ['Beyneu','Bozoy','Kyzylorda-region','Shymkent'],
+    coordsText: 'Beyneu → Bozoy → Kyzylorda-region → Shymkent',
+    text: `Beineu–Bozoy–Shymkent — аппроксимация магистрали по ключевым узлам.`
+  },
+
+  {
+    id: 'pav-shym',
+    name: 'Pavlodar → Shymkent',
+    color: '#3498db',
+    path: [
+      [52.2871, 76.9674], [51.8, 75.0], [51.2, 73.0], [50.6, 71.0], 
+      [50.0, 69.0], [49.0, 68.0], [48.0, 67.0], [47.0, 66.0], [46.0, 65.0], 
+      [45.0, 64.0], [44.0, 63.0], [43.0, 62.0], [42.3417, 69.5901]
+    ],
+    places: ['Pavlodar','Shagyr','Shymkent'],
+    coordsText: 'Pavlodar → Shagyr → Shymkent',
+    text: `Аппроксимация южной нефтяной магистрали Казахстана.`
+  }
+];
+
+
+
+// объекты (привязаны к реальным узлам)
+const objects = [
+  {object_id:1, object_name:"Терминал Tengiz (скважина, площадка)", object_type:"field", pipeline_id:"cpc", lat:45.4741, lon:53.0719, year:1979, material:"т/д"},
+  {object_id:2, object_name:"Насосная станция Atasu", object_type:"pump_station", pipeline_id:"kz-cn", lat:48.6789, lon:71.6308, year:2005, material:"Сталь"},
+  {object_id:3, object_name:"Karachaganak processing complex", object_type:"processing", pipeline_id:"karachaganak", lat:50.8372, lon:52.9707, year:1984, material:"Ст3"},
+  // Привязка к ББШ (демонстрационные объекты)
+  {object_id:4, object_name:"КС Бозой (компрессорная)", object_type:"compressor_station", pipeline_id:"bbs", lat:46.21806, lon:58.82056, year:2014, material:"Сталь"},
+  {object_id:5, object_name:"Узел Бейнеу (приёмный)", object_type:"node", pipeline_id:"bbs", lat:45.3167, lon:55.2, year:2013, material:"Ст3"},
+  {object_id:6, object_name:"Подключение Шымкент (станция)", object_type:"terminal", pipeline_id:"bbs", lat:42.3417, lon:69.5901, year:2015, material:"Сталь"}
+];
+
+const diagnostics = [
+  {diag_id:1, object_id:1, method:"VIK", date:"2024-01-12", defect_found:true, defect_description:"Коррозия на секции", quality_grade:"требует_мер", ml_label:"high"},
+  {diag_id:2, object_id:2, method:"PVK", date:"2023-02-20", defect_found:false, defect_description:"", quality_grade:"удовлетворительно", ml_label:"normal"},
+  {diag_id:3, object_id:3, method:"MFL", date:"2022-03-15", defect_found:true, defect_description:"Трещина у сварного шва", quality_grade:"high", ml_label:"high"},
+  {diag_id:4, object_id:1, method:"VIBRO", date:"2021-05-01", defect_found:true, defect_description:"Вибрация выше нормы", quality_grade:"medium", ml_label:"medium"},
+  // диагностики для ББШ (демо)
+  {diag_id:5, object_id:4, method:"MFL", date:"2023-07-10", defect_found:false, defect_description:"", quality_grade:"удовлетворительно", ml_label:"normal"},
+  {diag_id:6, object_id:5, method:"VIK", date:"2024-09-05", defect_found:true, defect_description:"Местная коррозия", quality_grade:"medium", ml_label:"medium"},
+  {diag_id:7, object_id:6, method:"PVK", date:"2022-11-20", defect_found:false, defect_description:"", quality_grade:"normal", ml_label:"normal"}
+];
+
+const critInfo = {
+  normal:"Normal — объект функционирует без риска. Дефекты отсутствуют или минимальны.",
+  medium:"Medium — есть потенциально опасные дефекты. Требуется наблюдение и плановые меры.",
+  high:"High — критические дефекты. Немедленно требуется ремонт или остановка."
+};
+
+// ===== Инициализация карты =====
+const lightTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18});
+const darkTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19});
+const map = L.map('map',{zoomControl:true, layers:[lightTiles]}).setView([47.0,62.0],5);
+
+// слои
+let pipeLayer = L.layerGroup().addTo(map);
+let markerLayer = L.layerGroup().addTo(map);
+
+// функция рисования трубы с "тенью" и маркерами узлов
+function drawPipeline(p){
+  // shadow (нижний слой) для объёма
+  const shadow = L.polyline(p.path, {color:'#000', weight:10, opacity:0.12, interactive:false}).addTo(pipeLayer);
+  // основной цветной слой
+  const main = L.polyline(p.path, {color:p.color, weight:5, opacity:0.95}).addTo(pipeLayer);
+  // тонкая светящаяся линия (subtle glow)
+  const glow = L.polyline(p.path, {color:p.color, weight:12, opacity:0.08, dashArray:'20 6'}).addTo(pipeLayer);
+
+  // store refs
+  p._poly = main;
+  p._shadow = shadow;
+  p._glow = glow;
+
+  // add small node markers (for each vertex) with tooltip
+  p.path.forEach((pt, idx)=>{
+    const nodeName = p.places[idx] || `node-${idx+1}`;
+    const nodeMarker = L.circleMarker(pt, {
+      radius:6, fillColor:'#fff', color:p.color, weight:2, fillOpacity:1
+    }).addTo(markerLayer);
+    nodeMarker.bindTooltip(`<strong>${p.name}</strong><br/>${nodeName}`, {direction:'top'});
+    nodeMarker.on('click', ()=> openModal(p));
+  });
+
+  // mouse interactivity: highlight on hover
+  main.on('mouseover', ()=> {
+    main.setStyle({weight:8, opacity:1});
+    glow.setStyle({opacity:0.15});
+  });
+  main.on('mouseout', ()=> {
+    main.setStyle({weight:5, opacity:0.95});
+    glow.setStyle({opacity:0.08});
+  });
+  main.on('click', ()=> openModal(p));
+}
+
+// отрисовать все
+pipelines.forEach(p=> drawPipeline(p));
+
+// ===== Список труб =====
+const pipeList = document.getElementById('pipeList');
+
+function populateYearFilter(){
+  const yearSet = new Set();
+  diagnostics.forEach(d=>{
+    if(d.date){
+      const y = new Date(d.date).getFullYear();
+      if(!isNaN(y)) yearSet.add(y);
+    }
+  });
+  const years = Array.from(yearSet).sort((a,b)=>b-a); // по убыванию
+  const yearSel = document.getElementById('yearFilter');
+  // очищаем, оставляем опцию all
+  yearSel.innerHTML = '<option value="all">Все</option>';
+  years.forEach(y=>{
+    const opt = document.createElement('option');
+    opt.value = String(y);
+    opt.textContent = String(y);
+    yearSel.appendChild(opt);
+  });
+}
+
+function renderList(){
+  pipeList.innerHTML = '';
+  const methodSel = document.getElementById('methodFilter').value;
+  const critSel = document.getElementById('critFilter').value;
+  const yearSel = document.getElementById('yearFilter').value;
+
+  pipelines.forEach(p=>{
+    const related = objects.filter(o=> o.pipeline_id===p.id);
+    const diagMatch = related.some(o=>{
+      return diagnostics.some(d=>{
+        const yearMatch = (yearSel==='all') || (d.date && String(new Date(d.date).getFullYear())===yearSel);
+        return d.object_id===o.object_id &&
+               (methodSel==='all' || d.method===methodSel) &&
+               (critSel==='all' || d.ml_label===critSel) &&
+               yearMatch;
+      });
+    });
+    // если нет связанных объектов/диагностик, но фильтры все 'all' — показываем трубу
+    if(diagMatch || (methodSel==='all' && critSel==='all' && yearSel==='all')){
+      const el = document.createElement('div');
+      el.className = 'pipe-item';
+      el.innerHTML = `<strong>${p.name}</strong><div style="opacity:.7;margin-top:6px">${p.places.join(' → ')}</div>`;
+      el.onclick = ()=> { focusOn(p); setTimeout(()=> openModal(p),700); };
+      pipeList.appendChild(el);
+    }
+  });
+}
+document.getElementById('methodFilter').onchange = renderList;
+document.getElementById('critFilter').onchange = renderList;
+document.getElementById('yearFilter').onchange = renderList;
+
+populateYearFilter();
+renderList();
+
+function focusOn(p){
+  try {
+    map.flyToBounds(L.latLngBounds(p.path).pad(0.6), {duration:1.2});
+  } catch(e) { console.warn(e); }
+}
+
+// ===== Интерфейс (drawer, theme) =====
+const searchBtn = document.getElementById('searchBtn');
+const drawer = document.getElementById('drawer');
+searchBtn.onclick = ()=> drawer.classList.toggle('open');
+
+const themeBtn = document.getElementById('themeBtn');
+let darkMode = false;
+themeBtn.onclick = ()=>{
+  darkMode = !darkMode;
+  document.body.classList.toggle('dark', darkMode);
+  if(darkMode){ map.removeLayer(lightTiles); darkTiles.addTo(map); }
+  else { map.removeLayer(darkTiles); lightTiles.addTo(map); }
+};
+
+// ===== Модалки и графики =====
+const modalBack = document.getElementById('modalBack');
+const modalClose = document.getElementById('modalClose');
+const modalTitle = document.getElementById('modalTitle');
+const modalPlaces = document.getElementById('modalPlaces');
+const modalCoords = document.getElementById('modalCoords');
+const modalText = document.getElementById('modalText');
+
+const critModalBack = document.getElementById('critModalBack');
+const critModalClose = document.getElementById('critModalClose');
+const critModalTitle = document.getElementById('critModalTitle');
+const critModalText = document.getElementById('critModalText');
+
+let methodChart=null, critChart=null;
+
+function openModal(p){
+  modalTitle.textContent = p.name;
+  modalPlaces.innerHTML = '<strong>Где:</strong><br>' + p.places.map((x,i)=>`${i+1}. ${x}`).join('<br>');
+  modalCoords.textContent = p.coordsText;
+
+  const relatedObjs = objects.filter(o=> o.pipeline_id===p.id);
+  let diagText = '';
+  relatedObjs.forEach(o=>{
+    diagText += `Объект: ${o.object_name} (${o.object_type}, ${o.year})\nКоординаты: ${o.lat}, ${o.lon}\nМатериал: ${o.material}\nДиагностики:\n`;
+    diagnostics.filter(d=> d.object_id===o.object_id).forEach(d=>{
+      diagText += `- ${d.date} — ${d.method} — дефект: ${d.defect_found? 'Да' : 'Нет'} — ${d.defect_description || '-'} — критичность: ${d.ml_label}\n`;
+    });
+    diagText += '\n';
+  });
+  diagText += p.text;
+  modalText.textContent = diagText;
+
+  modalBack.classList.add('show');
+  pipelines.forEach(x=> x._poly.setStyle({opacity:0.35, weight:3}));
+  p._poly.setStyle({opacity:1, weight:8});
+  focusOn(p);
+
+  // графики: агрегируем только для показа (по всем диагн.)
+  const methodCounts = {}, critCounts = {};
+  diagnostics.forEach(d=> { methodCounts[d.method] = (methodCounts[d.method]||0)+1; critCounts[d.ml_label] = (critCounts[d.ml_label]||0)+1; });
+
+  if(methodChart) methodChart.destroy();
+  methodChart = new Chart(document.getElementById('methodChart'), {
+    type: 'bar',
+    data: { labels: Object.keys(methodCounts), datasets:[{ label:'Методы', data: Object.values(methodCounts) }] },
+    options: { plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true }} }
+  });
+
+  if(critChart) critChart.destroy();
+  critChart = new Chart(document.getElementById('critChart'), {
+    type: 'doughnut',
+    data: { labels: Object.keys(critCounts), datasets:[{ data: Object.values(critCounts) }] },
+    options: { plugins:{legend:{position:'bottom'}},
+      onClick:(evt,elem)=>{ if(elem.length>0){ const idx = elem[0].index; const label = critChart.data.labels[idx]; openCritModal(label); } }
+    }
+  });
+}
+
+function openCritModal(label){
+  critModalTitle.textContent = `Информация: ${label}`;
+  critModalText.textContent = critInfo[label] || 'Информация отсутствует';
+  critModalBack.classList.add('show');
+}
+
+// закрытие
+modalClose.onclick = ()=> { modalBack.classList.remove('show'); pipelines.forEach(p=>p._poly.setStyle({opacity:0.95, weight:5})); };
+modalBack.onclick = (e)=> { if(e.target === modalBack) modalClose.onclick(); };
+critModalClose.onclick = ()=> { critModalBack.classList.remove('show'); };
+critModalBack.onclick = (e)=> { if(e.target === critModalBack) critModalClose.onclick(); };
+
+// ===== Скачать отчёт =====
+// Используем jsPDF для создания приличного PDF-отчёта
+const { jsPDF } = window.jspdf;
+
+document.getElementById('downloadBtn').onclick = function(){
+  if(!modalTitle.textContent) return alert('Сначала выберите трубу');
+  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const margin = 40;
+  const lineHeight = 14;
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  // Header
+  doc.setFillColor(0,113,227);
+  doc.rect(0,0,pageWidth,70,'F');
+  doc.setFontSize(20);
+  doc.setTextColor(255,255,255);
+  doc.text("IntegrityOS", margin, 44);
+  doc.setFontSize(12);
+  doc.text("Отчёт по трубопроводу — MVP", margin, 60);
+
+  // Title
+  doc.setTextColor(0,0,0);
+  doc.setFontSize(16);
+  doc.text(modalTitle.textContent, margin, 110);
+
+  // Places & coords
+  doc.setFontSize(11);
+  let y = 132;
+  doc.text("Узлы / места:", margin, y);
+  const placesLines = modalPlaces.innerText.split('\n');
+  y += lineHeight;
+  placesLines.forEach(line=>{
+    doc.text(line, margin+8, y);
+    y += lineHeight;
+  });
+
+  doc.text("Координаты / узлы:", margin, y); y+=lineHeight;
+  // wrap coordinates text if too long
+  const coords = modalCoords.textContent || '';
+  const coordsWrapped = doc.splitTextToSize(coords, pageWidth - margin*2);
+  doc.text(coordsWrapped, margin+8, y);
+  y += coordsWrapped.length * lineHeight + 6;
+
+  // Details (modalText)
+  doc.setFontSize(12);
+  doc.text("Детали и диагностики:", margin, y);
+  y += lineHeight;
+  doc.setFontSize(10);
+  const details = modalText.textContent || '';
+  const lines = doc.splitTextToSize(details, pageWidth - margin*2);
+  // если не влезает на странице, добавим новую страницу автоматически
+  const spaceLeft = doc.internal.pageSize.getHeight() - margin - y;
+  const linesPerPage = Math.floor(spaceLeft / lineHeight);
+  let cur = 0;
+  while(cur < lines.length){
+    const chunk = lines.slice(cur, cur + linesPerPage);
+    doc.text(chunk, margin, y);
+    cur += chunk.length;
+    if(cur < lines.length) {
+      doc.addPage();
+      y = margin;
+    }
+  }
+
+  // Footer meta
+  const now = new Date();
+  doc.setFontSize(9);
+  doc.setTextColor(120);
+  doc.text(`Сгенерировано IntegrityOS — ${now.toLocaleString()}`, margin, doc.internal.pageSize.getHeight() - 30);
+
+  doc.save(`report_${modalTitle.textContent.replace(/\s/g,'_')}.pdf`);
+};
+
+// ===== Dashboard (оставил твой предыдущий код почти без изменений) =====
+// (вставил внизу страницы как было — для краткости не дублирую здесь; в оригинале он должен остаться)
+</script>
+
+<!-- ===== Dashboard: кнопка и модалка (твой предыдущий код) ===== -->
+<style>
+  /* Dashboard button */
+  #dashboardBtnReal {
+    position: fixed;
+    top: 12px;
+    right: 80px;
+    z-index: 1100;
+    width: 54px; height: 54px;
+    border-radius: 12px;
+    display:flex;align-items:center;justify-content:center;
+    background:var(--accent, #0071e3); color:#fff;
+    box-shadow:0 8px 22px rgba(0,0,0,0.18);
+    cursor:pointer;
+    font-size:20px;
+  }
+  #dashboardModalReal{
+    display:none; position:fixed; inset:0; z-index:1200;
+    background: rgba(0,0,0,0.5); align-items:center; justify-content:center;
+  }
+  #dashboardModalReal.open{display:flex;}
+  #dashboardModalReal .card{
+    width: min(1100px, 96%); max-height:90vh; overflow:auto;
+    background: var(--card, #fff); color:var(--text,#000);
+    border-radius:14px; padding:18px; box-shadow:0 30px 70px rgba(0,0,0,0.35);
+  }
+  #dashboardModalReal .head{display:flex; align-items:center; gap:12px;}
+  #dashboardModalReal h2{margin:0; color:var(--accent,#0071e3);}
+  #dashboardModalReal .close{margin-left:auto; cursor:pointer; font-size:22px; padding:6px 10px;}
+  .dash-grid{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:12px;}
+  .dash-full{grid-column:1/-1;}
+  .widget{background:rgba(0,0,0,0.03); padding:12px; border-radius:10px;}
+  #realDataBox{margin-top:10px; font-size:13px; color:rgba(0,0,0,0.7);}
+  body.dark #dashboardModalReal .card, .dark #dashboardModalReal .card { background: #1e1e1e; color:#eee; }
+  body.dark #dashboardBtnReal, .dark #dashboardBtnReal { background:#0aa; }
+  @media(max-width:900px){ .dash-grid{grid-template-columns:1fr;} }
+</style>
+
+<div id="dashboardBtnReal" title="Открыть дашборд">📊</div>
+
+<div id="dashboardModalReal" aria-hidden="true">
+  <div class="card" role="dialog" aria-modal="true" aria-label="Аналитика IntegrityOS">
+    <div class="head">
+      <h2>Аналитика IntegrityOS</h2>
+      <div class="close" id="dashCloseReal">✕</div>
+    </div>
+
+    <div class="dash-grid">
+      <div class="widget">
+        <h3 style="margin:0 0 6px 0">Распределение дефектов по методам</h3>
+        <canvas id="chartByMethodReal" height="160"></canvas>
+      </div>
+
+      <div class="widget">
+        <h3 style="margin:0 0 6px 0">Распределение по критичности</h3>
+        <canvas id="chartByCriticalityReal" height="160"></canvas>
+      </div>
+
+      <div class="widget dash-full">
+        <h3 style="margin:0 6px 10px 0">Топ-5 объектов с наибольшим количеством критичных дефектов</h3>
+        <table id="top5TableReal" style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead>
+            <tr style="text-align:left;"><th style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.12)">Объект</th><th style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.12)">Критичных дефектов</th><th style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.12)">Труба</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="widget">
+        <h3 style="margin:0 0 6px 0">Количество обследований по годам</h3>
+        <canvas id="chartInspectionsReal" height="160"></canvas>
+      </div>
+
+      <div class="widget">
+        <h3 style="margin:0 0 6px 0">Динамика дефектов по кварталам</h3>
+        <canvas id="chartQuartersReal" height="160"></canvas>
+      </div>
+    </div>
+
+    <div id="realDataBox" style="margin-top:12px;">
+      <strong>Внешние данные (контекст):</strong>
+      <div id="externalTable" style="margin-top:6px;font-size:13px"></div>
+      <div style="margin-top:8px;font-size:12px;color:rgba(0,0,0,0.55)">Данные по добыче нефти/газа — официальные статистические источники.</div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function(){
+  const diagnosticsLocal = (typeof diagnostics !== 'undefined') ? diagnostics : [];
+  const objectsLocal = (typeof objects !== 'undefined') ? objects : [];
+
+  const external = {
+    oil_production: [{year:2022, value_thousand_bpd:1726.51},{year:2023, value_thousand_bpd:1854.43}],
+    climate_note: "Аномалия средней годовой температуры Казахстана в 2022: +1.78 °C (1961-1990)."
+  };
+
+  const btn = document.getElementById('dashboardBtnReal');
+  const modal = document.getElementById('dashboardModalReal');
+  const closeBtn = document.getElementById('dashCloseReal');
+  const top5tbody = document.querySelector('#top5TableReal tbody');
+  const externalTable = document.getElementById('externalTable');
+
+  let chartByMethod=null, chartByCriticality=null, chartInspections=null, chartQuarters=null;
+
+  function stats_by_method(diags){
+    const m={}; diags.forEach(d=>{ m[d.method]=(m[d.method]||0)+1; }); return m;
+  }
+  function stats_by_crit(diags){
+    const c={}; diags.forEach(d=>{ c[d.ml_label]=(c[d.ml_label]||0)+1; }); return c;
+  }
+  function top5_objects_high(diags, objs){
+    const cnt={};
+    diags.forEach(d=>{ if(d.ml_label==='high'){ cnt[d.object_id]=(cnt[d.object_id]||0)+1; }});
+    const arr = Object.keys(cnt).map(id=>({object_id:+id,count:cnt[id]}));
+    arr.sort((a,b)=>b.count-a.count);
+    const top = arr.slice(0,5);
+    return top.map(t=>{ const o = objs.find(x=>x.object_id===t.object_id)||{object_name:`id:${t.object_id}`, pipeline_id:''}; return {name:o.object_name, pipeline:o.pipeline_id, count:t.count}; });
+  }
+  function inspections_by_year(diags){
+    const byYear={}; diags.forEach(d=>{ const y = d.date ? new Date(d.date).getFullYear() : 'unknown'; byYear[y]=(byYear[y]||0)+1; });
+    const years = Object.keys(byYear).filter(y=>!isNaN(y)).sort();
+    return {years, counts: years.map(y=>byYear[y])};
+  }
+  function defects_by_quarter(diags){
+    const byQ={};
+    diags.forEach(d=>{ if(!d.date) return; const dt=new Date(d.date); if(isNaN(dt)) return; const q = Math.floor(dt.getMonth()/3)+1; const key = dt.getFullYear()+'-Q'+q; byQ[key]=(byQ[key]||0)+(d.defect_found?1:0); });
+    const keys = Object.keys(byQ).sort();
+    return {quarters:keys, counts: keys.map(k=>byQ[k])};
+  }
+
+  function renderExternal(){
+    externalTable.innerHTML = `
+      <div style="display:flex;gap:12px;flex-wrap:wrap">
+        <div style="min-width:220px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.04)">
+          <strong>Добыча нефти (тыс. барр./д)</strong><br/>
+          ${external.oil_production.map(p=>`<div style="margin-top:6px">${p.year}: <strong>${p.value_thousand_bpd.toLocaleString('en-GB')}</strong></div>`).join('')}
+        </div>
+        <div style="min-width:260px;padding:8px;border-radius:8px;background:rgba(0,0,0,0.04)">
+          <strong>Климат:</strong><br/>
+          <div style="margin-top:6px">${external.climate_note}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function initCharts(){
+    const byMethod = stats_by_method(diagnosticsLocal);
+    const byCrit = stats_by_crit(diagnosticsLocal);
+    const top5 = top5_objects_high(diagnosticsLocal, objectsLocal);
+    const ins = inspections_by_year(diagnosticsLocal);
+    const q = defects_by_quarter(diagnosticsLocal);
+
+    const ctxM = document.getElementById('chartByMethodReal').getContext('2d');
+    if(chartByMethod) chartByMethod.destroy();
+    chartByMethod = new Chart(ctxM, {
+      type: 'bar',
+      data: { labels: Object.keys(byMethod), datasets:[{ label:'Дефектов', data: Object.values(byMethod) }] },
+      options: { responsive:true, plugins:{legend:{display:false}}, scales:{ y:{ beginAtZero:true } } }
+    });
+
+    const ctxC = document.getElementById('chartByCriticalityReal').getContext('2d');
+    if(chartByCriticality) chartByCriticality.destroy();
+    chartByCriticality = new Chart(ctxC, {
+      type: 'doughnut',
+      data: { labels: Object.keys(byCrit), datasets:[{ data: Object.values(byCrit) }] },
+      options: { responsive:true, plugins:{legend:{position:'bottom'}} }
+    });
+
+    const ctxI = document.getElementById('chartInspectionsReal').getContext('2d');
+    if(chartInspections) chartInspections.destroy();
+    chartInspections = new Chart(ctxI, {
+      type: 'line',
+      data: { labels: ins.years, datasets:[{ label:'Обследований', data: ins.counts }] },
+      options:{ responsive:true, scales:{ y:{ beginAtZero:true } } }
+    });
+
+    const ctxQ = document.getElementById('chartQuartersReal').getContext('2d');
+    if(chartQuarters) chartQuarters.destroy();
+    chartQuarters = new Chart(ctxQ, {
+      type: 'bar',
+      data: { labels: q.quarters, datasets:[{ label:'Выявлено дефектов', data: q.counts }] },
+      options:{ responsive:true, scales:{ y:{ beginAtZero:true } } }
+    });
+
+    top5tbody.innerHTML = '';
+    if(top5.length===0){
+      top5tbody.innerHTML = '<tr><td style="padding:8px" colspan="3">Критичных дефектов не обнаружено</td></tr>';
+    } else {
+      top5.forEach(item=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06)">${item.name}</td>
+                        <td style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06)">${item.count}</td>
+                        <td style="padding:8px;border-bottom:1px solid rgba(0,0,0,0.06)">${item.pipeline||''}</td>`;
+        top5tbody.appendChild(tr);
+      });
+    }
+
+    renderExternal();
+  }
+
+  btn.addEventListener('click', function(){
+    modal.classList.add('open');
+    setTimeout(()=>initCharts(), 80);
+  });
+  closeBtn.addEventListener('click', ()=> modal.classList.remove('open'));
+  modal.addEventListener('click', (e)=>{ if(e.target===modal) modal.classList.remove('open'); });
+
+  function adaptChartTheme(){
+    const dark = document.body.classList.contains('dark') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    Chart.defaults.color = dark ? '#eee' : '#222';
+  }
+  adaptChartTheme();
+  if(window.matchMedia) { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', adaptChartTheme); }
+})();
+</script>
+<!-- Соцсети в левом нижнем углу -->
+<div class="social-buttons">
+  <a href="https://wa.me/номер_вацап" target="_blank" class="social-btn whatsapp" title="WhatsApp"></a>
+  <a href="https://t.me/ваш_телеграм" target="_blank" class="social-btn telegram" title="Telegram"></a>
+  <a href="https://www.instagram.com/ваш_инстаграм" target="_blank" class="social-btn instagram" title="Instagram"></a>
+</div>
+
+<style>
+/* Контейнер кнопок */
+.social-buttons {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  z-index: 9999;
+}
+
+/* Общий стиль кнопок */
+.social-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: block;
+  background-size: 60% auto;
+  background-repeat: no-repeat;
+  background-position: center;
+  transition: transform 0.3s, box-shadow 0.3s;
+}
+
+/* Hover эффект */
+.social-btn:hover {
+  transform: scale(1.2);
+  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+}
+
+/* Отдельные соцсети */
+.whatsapp {
+  background-color: #25D366;
+  background-image: url('https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg');
+}
+
+.telegram {
+  background-color: #0088cc;
+  background-image: url('https://upload.wikimedia.org/wikipedia/commons/8/82/Telegram_logo.svg');
+}
+
+.instagram {
+  background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285AEB 90%);
+  background-image: url('https://upload.wikimedia.org/wikipedia/commons/e/e7/Instagram_logo_2016.svg');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 50% auto;
+}
+</style>
+
+  </body>
+  </html>
